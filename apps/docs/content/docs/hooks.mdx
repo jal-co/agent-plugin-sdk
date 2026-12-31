@@ -18,7 +18,7 @@ export default definePlugin({
       command: { bash: "node hooks/plan-review.mjs", powershell: "node hooks/plan-review.mjs" },
       timeout: 120,
       async: true,
-      harness: { codex: { event: "stop", matcher: undefined } },
+      harness: { codex: { event: "Stop", matcher: undefined } },
     }),
   ],
 });
@@ -26,25 +26,31 @@ export default definePlugin({
 
 ## Portable events
 
-| ap-sdk event | Claude | Copilot | Gemini |
-| --- | --- | --- | --- |
-| `pre-tool-use` | `PreToolUse` | `preToolUse` | `BeforeTool` |
-| `post-tool-use` | `PostToolUse` | `postToolUse` | `AfterTool` |
-| `stop` | `Stop` | `stop` | `Stop` |
-| `user-prompt-submit` | `UserPromptSubmit` | `userPromptSubmit` | `UserPromptSubmit` |
-| `session-start` | `SessionStart` | `sessionStart` | `SessionStart` |
-| `notification` | `Notification` | `notification` | `Notification` |
-| `permission-request` | `PermissionRequest` | `permissionRequest` | `PermissionRequest` |
-| `subagent-stop` | `SubagentStop` | `subagentStop` | `SubagentStop` |
-| `pre-compact` | `PreCompact` | `preCompact` | `PreCompact` |
-| `session-end` | `SessionEnd` | `sessionEnd` | `SessionEnd` |
+| ap-sdk event | Claude | Codex | Copilot | Gemini |
+| --- | --- | --- | --- | --- |
+| `pre-tool-use` | `PreToolUse` | `PreToolUse` | `PreToolUse` | `BeforeTool` |
+| `post-tool-use` | `PostToolUse` | `PostToolUse` | `PostToolUse` | `AfterTool` |
+| `stop` | `Stop` | `Stop` | `Stop` | `AfterAgent` |
+| `user-prompt-submit` | `UserPromptSubmit` | `UserPromptSubmit` | `UserPromptSubmit` | `BeforeAgent` |
+| `session-start` | `SessionStart` | `SessionStart` | `SessionStart` | `SessionStart` |
+| `notification` | `Notification` | *warning* | *warning* | `Notification` |
+| `permission-request` | `PermissionRequest` | `PermissionRequest` | *warning* | *warning* |
+| `subagent-stop` | `SubagentStop` | `SubagentStop` | *warning* | *warning* |
+| `pre-compact` | `PreCompact` | `PreCompact` | *warning* | `PreCompress` |
+| `session-end` | `SessionEnd` | `SessionEnd` | *warning* | `SessionEnd` |
+
+Where the table says *warning*, the build drops the hook for that harness and records an `unsupported-option` warning.
 
 ## Fields
 
 - `event`, `matcher`, `command`, and `timeout` define the hook.
-- `async` is native in Claude and dropped with a warning elsewhere.
-- Object commands can provide `bash` and `powershell`. Copilot emits the PowerShell variant as `windows`. Claude Code, Codex, and Gemini have a single command slot, so they use `bash` and drop `powershell` with an `unsupported-option` warning.
+- `async` is native in Claude and Codex and dropped with a warning elsewhere. Codex always runs `session-end` hooks synchronously, so `async` is dropped with a warning there too. Codex needs 0.148.0 or later and skips async hooks before that.
+- Object commands can provide `bash` and `powershell`. Codex emits the PowerShell variant as `commandWindows` and Copilot as `windows`. Claude Code and Gemini have a single command slot, so they use `bash` and drop `powershell` with an `unsupported-option` warning.
 - `harness.<target>.event` and `matcher` override native mapping. Use `matcher: undefined` to explicitly clear a matcher.
+
+<Callout variant="note" title="Trust on Codex">
+Codex loads hooks from the installed plugin, but skips new or changed hooks until you trust them. Run `/hooks` in Codex to review them.
+</Callout>
 
 <Callout variant="note" title="Code-only harnesses">
 Pi and OpenCode hooks are code-only today; builds note the limitation instead of emitting a misleading artifact.

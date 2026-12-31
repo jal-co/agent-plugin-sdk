@@ -37,7 +37,7 @@ export const codex: Harness = {
   displayName: "Codex",
 
   // Codex supports every portable feature natively (subagents as TOML, hooks via
-  // .codex/hooks.json, MCP via a bundled .mcp.json).
+  // a bundled hooks/hooks.json, MCP via a bundled .mcp.json).
   supports: {
     instructions: true,
     skills: true,
@@ -172,18 +172,18 @@ export const codex: Harness = {
       files.push({ path: ".mcp.json", content: json(mcpEntries) });
     }
 
-    // Hooks: Codex reads .codex/hooks.json (project) or ~/.codex/hooks.json, and
-    // requires `[features] hooks = true` in config.toml. Not plugin-bundleable, so
-    // we emit the file under hooks/ for build plus a note about the feature flag.
+    // Hooks: Codex loads hooks/hooks.json from the plugin root by default. It skips
+    // a new or changed hook until the user trusts it, so ship a note about that.
     const hooks = buildMatcherHooks(plugin.hooks ?? [], "codex", ctx);
     if (hooks) {
       files.push({ path: "hooks/hooks.json", content: json(hooks) });
       files.push({
         path: "hooks/README.md",
         content:
-          `# Codex hooks\n\nCopy \`hooks.json\` to \`~/.codex/hooks.json\` (or \`<repo>/.codex/hooks.json\`) ` +
-          `and enable the feature flag in \`config.toml\`:\n\n\`\`\`toml\n[features]\nhooks = true\n\`\`\`\n\n` +
-          `Codex hooks are experimental; \`Stop\` is the most reliable event.\n`,
+          `# Codex hooks\n\nCodex loads \`hooks.json\` from the installed plugin. ` +
+          `Run \`/hooks\` in Codex to review and trust the hooks. Codex skips them until you do.\n\n` +
+          `To use the hooks without the plugin, copy \`hooks.json\` to \`~/.codex/hooks.json\` ` +
+          `(or \`<repo>/.codex/hooks.json\`). Do not do both, because Codex can then run each hook twice.\n`,
       });
     }
 
@@ -239,10 +239,10 @@ export const codex: Harness = {
 
   hookInstall(scope: InstallScope): string {
     // Codex reads .codex/hooks.json (project) or ~/.codex/hooks.json (global).
-    // Remember to also set `[features] hooks = true` in config.toml.
     return scope === "global"
       ? join(homedir(), ".codex", "hooks.json")
       : join(".codex", "hooks.json");
   },
-  hookInstallNote: "Also set `[features] hooks = true` in Codex config.toml.",
+  hookInstallNote:
+    "Run `/hooks` in Codex to trust new or changed hooks; it skips them until you do.",
 };

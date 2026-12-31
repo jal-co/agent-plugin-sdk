@@ -76,8 +76,6 @@ describe("unsupported-option warnings for dropped fields", () => {
     claude: ["hooks.powershell"],
     codex: [
       "commands.allowedTools",
-      "hooks.async",
-      "hooks.powershell",
       "skills.allowedTools",
       "skills.disableModelInvocation",
       "skills.license",
@@ -167,6 +165,15 @@ describe("unsupported-option warnings for dropped fields", () => {
     expect(hooksJson.hooks.PreToolUse[0]).toMatchObject({
       command: "check.sh",
       windows: "check.ps1",
+    });
+    // Codex honors the variant and the async flag natively too.
+    const codexHooks = JSON.parse(codex.get("hooks/hooks.json")!) as {
+      hooks: { PreToolUse: Array<{ hooks: Array<Record<string, unknown>> }> };
+    };
+    expect(codexHooks.hooks.PreToolUse[0]!.hooks[0]).toMatchObject({
+      command: "check.sh",
+      commandWindows: "check.ps1",
+      async: true,
     });
   });
 

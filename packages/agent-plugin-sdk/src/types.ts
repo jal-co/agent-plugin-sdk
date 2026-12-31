@@ -197,8 +197,9 @@ export interface CommandHarnessOptions {
 /**
  * Portable lifecycle hook events. Each maps to the native event name on every
  * harness that supports declarative command hooks (the SDK translates the
- * spelling, e.g. `pre-tool-use` → Claude `PreToolUse`, Copilot `preToolUse`,
- * Gemini `BeforeTool`).
+ * spelling, e.g. `pre-tool-use` → Claude `PreToolUse`, Gemini `BeforeTool`). A
+ * harness with no equivalent event drops the hook with an `unsupported-option`
+ * warning.
  */
 export type HookEvent =
   | "pre-tool-use"
@@ -214,9 +215,9 @@ export type HookEvent =
 
 /**
  * A command to run for a hook. A bare string runs on every platform; use the
- * object form to give a separate PowerShell invocation (Copilot supports this).
- * Claude Code, Codex, and Gemini hook entries have a single command slot, so
- * they use `bash` and drop `powershell` with an `unsupported-option` warning.
+ * object form to give a separate PowerShell invocation (Codex and Copilot
+ * support this). Claude Code and Gemini hook entries have a single command slot,
+ * so they use `bash` and drop `powershell` with an `unsupported-option` warning.
  */
 export type HookCommand = string | { bash: string; powershell?: string };
 
@@ -258,9 +259,10 @@ export interface Hook {
   timeout?: number;
   /**
    * Run the hook without blocking the turn (fire-and-forget). Emitted where the
-   * harness natively models it (Claude Code `"async": true`); on harnesses that
-   * don't, it's dropped with a warning and the hook runs synchronously within
-   * its timeout.
+   * harness natively models it (Claude Code and Codex `"async": true`); on
+   * harnesses that don't, it's dropped with a warning and the hook runs
+   * synchronously within its timeout. Codex always runs `session-end` hooks
+   * synchronously, so it drops the flag there too.
    */
   async?: boolean;
   /** Optional human note recorded as a comment where the format allows it. */
