@@ -24,18 +24,28 @@ export const HOOK_EVENTS = {
     "session-end": "SessionEnd",
   },
   codex: {
+    // Codex has no `Notification` event.
     "pre-tool-use": "PreToolUse",
     "post-tool-use": "PostToolUse",
     stop: "Stop",
     "user-prompt-submit": "UserPromptSubmit",
     "session-start": "SessionStart",
+    "permission-request": "PermissionRequest",
+    "subagent-stop": "SubagentStop",
+    "pre-compact": "PreCompact",
+    "session-end": "SessionEnd",
   },
   gemini: {
+    // Gemini names the turn boundaries after the agent loop and skips any event
+    // name it doesn't know. It has no permission or subagent events.
     "pre-tool-use": "BeforeTool",
     "post-tool-use": "AfterTool",
-    stop: "Stop",
-    "user-prompt-submit": "UserPromptSubmit",
+    stop: "AfterAgent",
+    "user-prompt-submit": "BeforeAgent",
     "session-start": "SessionStart",
+    notification: "Notification",
+    "pre-compact": "PreCompress",
+    "session-end": "SessionEnd",
   },
   copilot: {
     // VS Code Copilot hooks use PascalCase event names (identical to Claude's).
@@ -71,22 +81,24 @@ function resolve(
 
 /**
  * Harnesses whose hook format natively models a per-hook async / fire-and-forget
- * flag. Only Claude Code is confirmed; others degrade to synchronous with a
- * warning rather than emitting a guessed field.
+ * flag. Only Claude Code and Codex are confirmed; others degrade to synchronous
+ * with a warning rather than emitting a guessed field.
  */
-const ASYNC_HOOK_HARNESSES = new Set<HarnessId>(["claude"]);
+const ASYNC_HOOK_HARNESSES = new Set<HarnessId>(["claude", "codex"]);
 
 /** Warn (once per hook) that a harness dropped the `async` flag. */
-function warnAsync(ctx: EmitContext | undefined, harness: HarnessId): void {
+function warnAsync(
+  ctx: EmitContext | undefined,
+  harness: HarnessId,
+  reason = `${harness} has no native async hook flag`,
+): void {
   ctx?.warn({
     type: "unsupported-option",
     harness,
     feature: "hooks",
     option: "async",
     items: ["async"],
-    details:
-      `${harness} has no native async hook flag — the hook runs ` +
-      "synchronously within its timeout.",
+    details: `${reason} — the hook runs synchronously within its timeout.`,
   });
 }
 
@@ -129,6 +141,7 @@ function bashOf(cmd: HookCommand): string {
 /**
  * Build the Claude Code / Codex / Gemini style hook config — events map to an
  * array of `{ matcher?, hooks: [{ type:"command", command, timeout? }] }` groups.
+ * Codex entries also carry `commandWindows`; Claude and Codex entries, `async`.
  * Returns `null` when nothing maps. Pass `ctx` to surface an `unsupported-option`
  * warning for events this harness can't represent.
  */
@@ -145,17 +158,23 @@ export function buildMatcherHooks(
       warnEvent(ctx, harness, hook.event);
       continue;
     }
-    if (typeof hook.command !== "string" && hook.command.powershell) {
-      warnPowershell(ctx, harness);
-    }
     const inner: Record<string, unknown> = {
       type: "command",
       command: bashOf(hook.command),
     };
+    if (typeof hook.command !== "string" && hook.command.powershell) {
+      if (harness === "codex") inner.commandWindows = hook.command.powershell;
+      else warnPowershell(ctx, harness);
+    }
     if (hook.timeout !== undefined) inner.timeout = hook.timeout;
     if (hook.async) {
-      if (ASYNC_HOOK_HARNESSES.has(harness)) inner.async = true;
-      else warnAsync(ctx, harness);
+      if (harness === "codex" && event === "SessionEnd") {
+        warnAsync(ctx, harness, "codex never runs SessionEnd hooks in the background");
+      } else if (ASYNC_HOOK_HARNESSES.has(harness)) {
+        inner.async = true;
+      } else {
+        warnAsync(ctx, harness);
+      }
     }
     const group: Record<string, unknown> = {};
     if (matcher) group.matcher = matcher;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { build, definePlugin, defineHook } from "../src/index.js";
-import type { HarnessBuild, OutputFile } from "../src/index.js";
+import type { HarnessBuild, HookEvent, OutputFile } from "../src/index.js";
 
 function fileMap(files: OutputFile[]): Map<string, string> {
   return new Map(files.map((f) => [f.path, f.content]));
@@ -41,7 +41,7 @@ describe("hooks emission across harnesses", () => {
     });
   });
 
-  it("async: Claude emits the native flag; unsupported harnesses warn + omit it", () => {
+  it("async: Claude and Codex emit the native flag; others warn + omit it", () => {
     const p = definePlugin({
       id: "async-hook",
       description: "fire-and-forget notify",
@@ -55,18 +55,19 @@ describe("hooks emission across harnesses", () => {
       ],
     });
     const b = build(p);
-    // Claude models it natively.
-    const claude = b.find((x) => x.harness === "claude")!;
-    const cfg = JSON.parse(fileMap(claude.files).get("hooks/hooks.json")!);
-    expect(cfg.hooks.Stop[0].hooks[0]).toEqual({
-      type: "command",
-      command: "notify.sh",
-      timeout: 5,
-      async: true,
-    });
-    expect(claude.warnings.some((w) => w.type === "unsupported-option")).toBe(
-      false,
-    );
+    for (const id of ["claude", "codex"]) {
+      const native = b.find((x) => x.harness === id)!;
+      const cfg = JSON.parse(fileMap(native.files).get("hooks/hooks.json")!);
+      expect(cfg.hooks.Stop[0].hooks[0]).toEqual({
+        type: "command",
+        command: "notify.sh",
+        timeout: 5,
+        async: true,
+      });
+      expect(native.warnings.some((w) => w.type === "unsupported-option")).toBe(
+        false,
+      );
+    }
     // Copilot has no confirmed async slot → warn + omit (event still maps).
     const copilot = b.find((x) => x.harness === "copilot")!;
     expect(
@@ -76,11 +77,49 @@ describe("hooks emission across harnesses", () => {
     ).toBe(true);
   });
 
-  it("Codex: hooks/hooks.json + a feature-flag README", () => {
+  it("async: Codex omits it on SessionEnd, which always runs synchronously", () => {
+    const b = build(
+      definePlugin({
+        id: "async-end",
+        description: "async session end",
+        hooks: [
+          defineHook({ event: "session-end", command: "bye.sh", async: true }),
+          // Reaching SessionEnd through an override is the same event.
+          defineHook({
+            event: "stop",
+            command: "bye.sh",
+            async: true,
+            harness: { codex: { event: "SessionEnd" } },
+          }),
+        ],
+      }),
+    ).find((x) => x.harness === "codex")!;
+    const cfg = JSON.parse(fileMap(b.files).get("hooks/hooks.json")!);
+    expect(cfg.hooks.SessionEnd).toEqual([
+      { hooks: [{ type: "command", command: "bye.sh" }] },
+      { hooks: [{ type: "command", command: "bye.sh" }] },
+    ]);
+    const warnings = b.warnings.filter(
+      (w) => w.type === "unsupported-option" && w.option === "async",
+    );
+    expect(warnings).toHaveLength(2);
+    expect((warnings[0] as { details: string }).details).toContain("SessionEnd");
+  });
+
+  it("Codex: hooks/hooks.json with the Windows variant + a README", () => {
     const f = harness(builds, "codex");
     const cfg = JSON.parse(f.get("hooks/hooks.json")!);
-    expect(cfg.hooks.Stop[0].hooks[0].command).toBe("plannotator");
-    expect(f.get("hooks/README.md")).toContain("[features]");
+    expect(cfg.hooks.Stop[0].hooks[0]).toEqual({
+      type: "command",
+      command: "plannotator",
+      commandWindows: "plannotator.exe",
+      timeout: 345600,
+    });
+    // Hooks load from the plugin and are on by default, so the README covers
+    // trust and must not ask for the old feature flag.
+    const readme = f.get("hooks/README.md")!;
+    expect(readme).toContain("/hooks");
+    expect(readme).not.toContain("[features]");
   });
 
   it("Pi & OpenCode: no hook config, an unsupported-feature warning instead", () => {
@@ -151,39 +190,90 @@ describe("reproduces plannotator's actual hook files", () => {
   });
 });
 
-describe("new portable hook events", () => {
-  const plugin = definePlugin({
-    id: "notif",
-    description: "new events",
-    hooks: [
-      defineHook({ event: "notification", command: "notify.sh" }),
-      defineHook({
-        event: "permission-request",
-        matcher: "ExitPlanMode",
-        command: "review.sh",
-      }),
-    ],
-  });
-  const builds = build(plugin);
-  const at = (id: string) => builds.find((x) => x.harness === id)!;
+describe("portable hook event mapping", () => {
+  const EVENTS: HookEvent[] = [
+    "pre-tool-use",
+    "post-tool-use",
+    "stop",
+    "user-prompt-submit",
+    "session-start",
+    "notification",
+    "permission-request",
+    "subagent-stop",
+    "pre-compact",
+    "session-end",
+  ];
 
-  it("Claude emits native Notification + PermissionRequest", () => {
-    const cfg = JSON.parse(harness(builds, "claude").get("hooks/hooks.json")!);
-    expect(Object.keys(cfg.hooks).sort()).toEqual([
-      "Notification",
-      "PermissionRequest",
-    ]);
-    expect(cfg.hooks.Notification[0].hooks[0].command).toBe("notify.sh");
-    expect(cfg.hooks.PermissionRequest[0].matcher).toBe("ExitPlanMode");
-  });
+  // The native event each harness emits per portable event. `null` means the
+  // harness has no equivalent, so the hook is dropped with a warning.
+  const EXPECTED: Record<string, Record<HookEvent, string | null>> = {
+    claude: {
+      "pre-tool-use": "PreToolUse",
+      "post-tool-use": "PostToolUse",
+      stop: "Stop",
+      "user-prompt-submit": "UserPromptSubmit",
+      "session-start": "SessionStart",
+      notification: "Notification",
+      "permission-request": "PermissionRequest",
+      "subagent-stop": "SubagentStop",
+      "pre-compact": "PreCompact",
+      "session-end": "SessionEnd",
+    },
+    codex: {
+      "pre-tool-use": "PreToolUse",
+      "post-tool-use": "PostToolUse",
+      stop: "Stop",
+      "user-prompt-submit": "UserPromptSubmit",
+      "session-start": "SessionStart",
+      notification: null,
+      "permission-request": "PermissionRequest",
+      "subagent-stop": "SubagentStop",
+      "pre-compact": "PreCompact",
+      "session-end": "SessionEnd",
+    },
+    gemini: {
+      "pre-tool-use": "BeforeTool",
+      "post-tool-use": "AfterTool",
+      stop: "AfterAgent",
+      "user-prompt-submit": "BeforeAgent",
+      "session-start": "SessionStart",
+      notification: "Notification",
+      "permission-request": null,
+      "subagent-stop": null,
+      "pre-compact": "PreCompress",
+      "session-end": "SessionEnd",
+    },
+  };
 
-  it("Codex warns and drops events it has no native form for", () => {
-    const codex = at("codex");
-    expect(harness(builds, "codex").has("hooks/hooks.json")).toBe(false);
-    const events = codex.warnings
-      .filter((w) => w.type === "unsupported-option" && w.option === "event")
-      .flatMap((w) => ("items" in w ? (w.items ?? []) : []))
-      .sort();
-    expect(events).toEqual(["notification", "permission-request"]);
-  });
+  for (const [id, expected] of Object.entries(EXPECTED)) {
+    for (const event of EVENTS) {
+      const native = expected[event];
+      it(`${id}: ${event} → ${native ?? "dropped with a warning"}`, () => {
+        const b = build(
+          definePlugin({
+            id: "events",
+            description: "one hook",
+            hooks: [defineHook({ event, matcher: "m", command: "run.sh" })],
+          }),
+        ).find((x) => x.harness === id)!;
+        const raw = fileMap(b.files).get("hooks/hooks.json");
+        const dropped = b.warnings
+          .filter((w) => w.type === "unsupported-option" && w.option === "event")
+          .flatMap((w) => ("items" in w ? (w.items ?? []) : []));
+        if (native === null) {
+          expect(raw).toBeUndefined();
+          expect(dropped).toEqual([event]);
+        } else {
+          expect(JSON.parse(raw!)).toEqual({
+            hooks: {
+              [native]: [
+                { matcher: "m", hooks: [{ type: "command", command: "run.sh" }] },
+              ],
+            },
+          });
+          expect(dropped).toEqual([]);
+        }
+      });
+    }
+  }
 });
